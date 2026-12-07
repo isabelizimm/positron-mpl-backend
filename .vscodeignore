@@ -7,3 +7,4 @@ node_modules/@vscode/**
 node_modules/ovsx/**
 node_modules/@types/**
 node_modules/**/*.d.ts
+out/test/**

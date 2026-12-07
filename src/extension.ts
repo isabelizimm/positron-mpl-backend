@@ -2,60 +2,21 @@ import * as vscode from 'vscode';
 import { tryAcquirePositronApi } from '@posit-dev/positron';
 import type { BaseLanguageRuntimeSession, RuntimeCodeExecutionMode } from '@posit-dev/positron';
 
+import {
+	BackendInventory, BackendState, Compatibility, GET_BACKEND, GET_ENVIRONMENT, GET_INVENTORY, IS_MATPLOTLIB_INSTALLED,
+	OPEN_FIGURE_COUNT, PLOTS_PANE, Requirement, backendLabel, compatibility, compatibleBackends, describeBackend, isCompatible,
+	isOn, switchCode,
+} from './backends';
+
 type PositronApi = NonNullable<ReturnType<typeof tryAcquirePositronApi>>;
-
-/** The kernel's current backend. `name` is lowercase, and empty when matplotlib isn't imported yet. */
-interface BackendState {
-	name: string;
-	plotsPane: boolean;
-}
-
-/** What the kernel reports about the backends it could use. */
-interface BackendInventory {
-	backends: string[];
-	modules: string[];
-	platform: string;
-}
-
-/** Python modules a backend needs; any one of `modules` satisfies the group. */
-interface Requirement {
-	modules: string[];
-	install?: string;
-	note?: string;
-}
 
 interface BackendPickItem extends vscode.QuickPickItem {
 	backend?: string;
-	missing?: Requirement[];
 }
-
-// Each snippet is a single expression: evaluateCode returns the value of an expression.
-// Checking sys.modules avoids importing matplotlib just to read the backend.
-const GET_BACKEND = `__import__('sys').modules['matplotlib'].get_backend() if 'matplotlib' in __import__('sys').modules else None`;
-const IS_MATPLOTLIB_INSTALLED = `__import__('importlib.util').util.find_spec('matplotlib') is not None`;
-const OPEN_FIGURE_COUNT = `len(__import__('sys').modules['matplotlib.pyplot'].get_fignums()) if 'matplotlib.pyplot' in __import__('sys').modules else 0`;
-
-const GUI_MODULES = ['PyQt6', 'PySide6', 'PyQt5', 'PySide2', 'tkinter', 'wx', 'gi', 'tornado', 'cairo', 'cairocffi'];
-const GET_ENVIRONMENT = `{'modules': [m for m in ${JSON.stringify(GUI_MODULES)} if __import__('importlib.util').util.find_spec(m) is not None], 'platform': __import__('sys').platform}`;
-
-// Lists matplotlib's interactive backends (the registry on matplotlib 3.9+, rcsetup before that)
-// and which GUI toolkits are importable. None when matplotlib isn't installed.
-const GET_INVENTORY = `(lambda sys, find: None if find('matplotlib') is None else {
-	'backends': (lambda mpl: [b.lower() for b in (
-		mpl.backends.backend_registry.list_builtin(mpl.backends.BackendFilter.INTERACTIVE)
-		if hasattr(mpl.backends, 'backend_registry') else mpl.rcsetup.interactive_bk
-	)])(__import__('matplotlib.backends')),
-	'modules': [m for m in ${JSON.stringify(GUI_MODULES)} if find(m) is not None],
-	'platform': sys.platform,
-})(__import__('sys'), __import__('importlib.util').util.find_spec)`;
-
-// Notebook-only backends don't render from a console.
-const NOTEBOOK_BACKENDS = new Set(['nbagg', 'notebook', 'ipympl', 'widget']);
 
 // Code that might change the backend: %matplotlib, matplotlib.use(), plt.switch_backend().
 const BACKEND_CODE_PATTERN = /matplotlib|switch_backend|\.use\s*\(/;
 
-const PLOTS_PANE = 'inline';
 const BACKEND_SETTING = 'matplotlibToggle.backend';
 const INTERACTIVE = 'interactive' as RuntimeCodeExecutionMode;
 
@@ -240,10 +201,6 @@ class BackendSwitcher implements vscode.Disposable {
 		if (!picked?.backend) {
 			return;
 		}
-		if (picked.missing?.length) {
-			await this.offerInstall(session, picked.backend, picked.missing);
-			return;
-		}
 		await this.choose(picked.backend);
 	}
 
@@ -252,9 +209,13 @@ class BackendSwitcher implements vscode.Disposable {
 		// Offer to install what the foreground console is missing rather than switching without it.
 		const session = this.session;
 		if (session && target !== PLOTS_PANE) {
-			const missing = await this.missingFor(session, target);
+			const { missing, conflict } = await this.compatibilityFor(session, target);
 			if (missing.length) {
 				await this.offerInstall(session, target, missing);
+				return;
+			}
+			if (conflict) {
+				void vscode.window.showWarningMessage(`${describeBackend(target).name} can't be used in this console: ${conflict}. Restart the console first.`);
 				return;
 			}
 		}
@@ -279,7 +240,7 @@ class BackendSwitcher implements vscode.Disposable {
 			if (current && isOn(current, target)) {
 				continue;
 			}
-			if (target !== PLOTS_PANE && (await this.missingFor(session, target)).length) {
+			if (target !== PLOTS_PANE && !isCompatible(await this.compatibilityFor(session, target))) {
 				skipped.push(session.runtimeMetadata.runtimeName);
 				continue;
 			}
@@ -323,7 +284,7 @@ class BackendSwitcher implements vscode.Disposable {
 			if (current?.name !== '') {
 				return;
 			}
-			if ((await this.missingFor(session, target)).length) {
+			if (!isCompatible(await this.compatibilityFor(session, target))) {
 				void vscode.window.showWarningMessage(
 					`${session.runtimeMetadata.runtimeName} can't use ${describeBackend(target).name}, so its plots stay in the Plots pane.`);
 				return;
@@ -346,11 +307,11 @@ class BackendSwitcher implements vscode.Disposable {
 		}
 	}
 
-	/** The requirements of `backend` that `session`'s Python doesn't meet. */
-	private async missingFor(session: BaseLanguageRuntimeSession, backend: string): Promise<Requirement[]> {
-		const environment = await this.evaluate<{ modules: string[]; platform: string }>(session, GET_ENVIRONMENT)
-			.catch(() => ({ modules: [], platform: '' }));
-		return missingRequirements(backend, { backends: [], ...environment });
+	/** Whether `backend` can load in `session` right now, and why not. */
+	private async compatibilityFor(session: BaseLanguageRuntimeSession, backend: string): Promise<Compatibility> {
+		const environment = await this.evaluate<Omit<BackendInventory, 'backends'>>(session, GET_ENVIRONMENT)
+			.catch(() => ({ modules: [], loaded: [], running: null, platform: '' }));
+		return compatibility(backend, { backends: [], ...environment });
 	}
 
 	private async offerInstall(session: BaseLanguageRuntimeSession, backend: string, missing: Requirement[]): Promise<void> {
@@ -395,18 +356,6 @@ function configuredBackend(): string {
 	return vscode.workspace.getConfiguration().get<string>(BACKEND_SETTING, PLOTS_PANE).toLowerCase();
 }
 
-function isOn(current: BackendState, target: string): boolean {
-	if (target === PLOTS_PANE) {
-		return current.plotsPane;
-	}
-	// `qt` (from Use Qt Backend) means Qt's default renderer.
-	return current.name === target || (target === 'qt' && current.name === 'qtagg');
-}
-
-function backendLabel(backend: BackendState): string {
-	return backend.plotsPane ? 'Plots Pane' : describeBackend(backend.name).name;
-}
-
 /** Positron rejects with plain `{ message }` objects as well as Errors. */
 function errorMessage(err: unknown): string {
 	if (err instanceof Error) {
@@ -418,7 +367,7 @@ function errorMessage(err: unknown): string {
 	return JSON.stringify(err);
 }
 
-/** Lists the Plots pane first, then usable backends, then ones that need something installed. */
+/** Lists the Plots pane first, then the backends that open a separate window. */
 function buildPickItems(inventory: BackendInventory, current: BackendState | undefined): BackendPickItem[] {
 	const currentDescription = (selected: boolean) => selected ? 'current' : undefined;
 	const items: BackendPickItem[] = [
@@ -432,105 +381,19 @@ function buildPickItems(inventory: BackendInventory, current: BackendState | und
 	];
 
 	const available: BackendPickItem[] = [];
-	const unavailable: BackendPickItem[] = [];
-	const backends = inventory.backends
-		.filter(backend => !NOTEBOOK_BACKENDS.has(backend))
-		.sort((a, b) => describeBackend(a).order - describeBackend(b).order);
-	for (const backend of backends) {
+	for (const backend of compatibleBackends(inventory)) {
 		const selected = current?.name === backend;
-		const missing = missingRequirements(backend, inventory);
-		const { name } = describeBackend(backend);
-		if (missing.length) {
-			unavailable.push({
-				label: `$(blank) ${name}`,
-				description: `${backend} - not installed`,
-				detail: missing.map(r => r.note ?? `Needs ${r.install}`).join('; '),
-				backend,
-				missing,
-			});
-		} else {
-			available.push({
-				label: `${selected ? '$(check)' : '$(blank)'} ${name}`,
-				description: selected ? `${backend} - current` : backend,
-				backend,
-			});
-		}
+		const { name, subtitle } = describeBackend(backend);
+		available.push({
+			label: `${selected ? '$(check)' : '$(blank)'} ${name}`,
+			description: selected ? `${backend} - current` : backend,
+			detail: subtitle,
+			backend,
+		});
 	}
 
 	if (available.length) {
 		items.push({ label: 'Separate Window', kind: vscode.QuickPickItemKind.Separator }, ...available);
 	}
-	if (unavailable.length) {
-		items.push({ label: 'Not Installed', kind: vscode.QuickPickItemKind.Separator }, ...unavailable);
-	}
 	return items;
-}
-
-// GUI toolkits by backend-name prefix, with the name IPython's %matplotlib accepts for each.
-// Longer prefixes come before their shorter matches.
-const TOOLKITS: [prefix: string, name: string, gui: string][] = [
-	['qt5', 'Qt 5', 'qt5'],
-	['qt', 'Qt', 'qt'],
-	['tk', 'Tk', 'tk'],
-	['macosx', 'macOS', 'osx'],
-	['gtk4', 'GTK 4', 'gtk4'],
-	['gtk3', 'GTK 3', 'gtk3'],
-	['wx', 'wxPython', 'wx'],
-	['webagg', 'Web Browser', 'webagg'],
-];
-const TOOLKIT_ORDER = ['qt', 'qt5', 'tk', 'macosx', 'gtk4', 'gtk3', 'wx', 'webagg'];
-
-/** A readable name for a backend (`qtcairo` is "Qt (Cairo)") and its place in the list. */
-function describeBackend(backend: string): { name: string; order: number; gui?: string; altRenderer: boolean } {
-	const toolkit = TOOLKITS.find(([prefix]) => backend.startsWith(prefix));
-	if (!toolkit) {
-		return { name: backend, order: Number.MAX_SAFE_INTEGER, altRenderer: false };
-	}
-	const [prefix, toolkitName, gui] = toolkit;
-	// Agg is matplotlib's default renderer, so only the alternatives are named.
-	const renderer = backend.endsWith('cairo') ? ' (Cairo)' : backend === 'wx' ? ' (Native)' : '';
-	return { name: toolkitName + renderer, order: TOOLKIT_ORDER.indexOf(prefix) * 2 + (renderer ? 1 : 0), gui, altRenderer: !!renderer };
-}
-
-/**
- * The console code that switches to `backend`. IPython before 8.24 accepts only toolkit names
- * in %matplotlib (`osx`, not `macosx`), and the toolkit name also starts its event loop.
- * A non-Agg renderer is then selected with matplotlib.use().
- */
-function switchCode(backend: string): string {
-	// %matplotlib inline is routed to Positron's own Plots pane backend.
-	if (backend === PLOTS_PANE) {
-		return '%matplotlib inline';
-	}
-	const { gui, altRenderer } = describeBackend(backend);
-	if (!gui) {
-		return `%matplotlib ${backend}`;
-	}
-	return altRenderer
-		? `%matplotlib ${gui}\nimport matplotlib; matplotlib.use('${backend}')`
-		: `%matplotlib ${gui}`;
-}
-
-/** Returns the requirements of `backend` that this environment doesn't meet. */
-function missingRequirements(backend: string, inventory: BackendInventory): Requirement[] {
-	const requirements: Requirement[] = [];
-	if (backend.startsWith('qt5')) {
-		requirements.push({ modules: ['PyQt5', 'PySide2'], install: 'PyQt5' });
-	} else if (backend.startsWith('qt')) {
-		requirements.push({ modules: ['PyQt6', 'PySide6', 'PyQt5', 'PySide2'], install: 'PyQt6' });
-	} else if (backend.startsWith('tk')) {
-		requirements.push({ modules: ['tkinter'], note: 'This Python was built without Tk support.' });
-	} else if (backend.startsWith('gtk')) {
-		requirements.push({ modules: ['gi'], install: 'PyGObject' });
-	} else if (backend.startsWith('wx')) {
-		requirements.push({ modules: ['wx'], install: 'wxPython' });
-	} else if (backend === 'webagg') {
-		requirements.push({ modules: ['tornado'], install: 'tornado' });
-	} else if (backend === 'macosx' && inventory.platform !== 'darwin') {
-		requirements.push({ modules: [], note: 'The macosx backend only runs on macOS.' });
-	}
-	if (backend.endsWith('cairo')) {
-		requirements.push({ modules: ['cairo', 'cairocffi'], install: 'pycairo' });
-	}
-	return requirements.filter(r => !r.modules.some(m => inventory.modules.includes(m)));
 }
