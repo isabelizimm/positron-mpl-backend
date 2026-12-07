@@ -1,0 +1,107 @@
+{
+	"name": "positron-mpl-backend-switcher",
+	"displayName": "Matplotlib Backend Toggle for Positron",
+	"description": "Choose the matplotlib backend for all Python consoles, from the Plots pane to Qt, Tk, and other GUI windows.",
+	"version": "0.1.0",
+	"publisher": "posit-dev",
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.90.0",
+		"positron": "^2025.06.0"
+	},
+	"categories": [
+		"Data Science",
+		"Visualization"
+	],
+	"keywords": [
+		"positron",
+		"matplotlib",
+		"python",
+		"qt",
+		"plots"
+	],
+	"extensionKind": [
+		"ui",
+		"workspace"
+	],
+	"main": "./out/extension.js",
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"contributes": {
+		"commands": [
+			{
+				"command": "matplotlibToggle.useQt",
+				"title": "Use Qt Backend",
+				"category": "Matplotlib"
+			},
+			{
+				"command": "matplotlibToggle.useInline",
+				"title": "Use Plots Pane Backend",
+				"category": "Matplotlib"
+			},
+			{
+				"command": "matplotlibToggle.selectBackend",
+				"title": "Select Backend...",
+				"category": "Matplotlib",
+				"icon": "$(graph)"
+			}
+		],
+		"menus": {
+			"commandPalette": [
+				{
+					"command": "matplotlibToggle.useQt",
+					"when": "matplotlibToggle.available"
+				},
+				{
+					"command": "matplotlibToggle.useInline",
+					"when": "matplotlibToggle.available"
+				},
+				{
+					"command": "matplotlibToggle.selectBackend",
+					"when": "matplotlibToggle.available"
+				}
+			],
+			"view/title": [
+				{
+					"command": "matplotlibToggle.selectBackend",
+					"when": "view == workbench.panel.positronConsole && matplotlibToggle.available",
+					"group": "navigation"
+				}
+			]
+		},
+		"configuration": {
+			"title": "Matplotlib Toggle",
+			"properties": {
+				"matplotlibToggle.backend": {
+					"type": "string",
+					"default": "inline",
+					"markdownDescription": "Matplotlib backend for every Python console: `inline` for the Plots pane, or a matplotlib backend name such as `qtagg`, `tkagg`, or `macosx`. Changing it switches all open Python consoles, and new or restarted consoles start with it. **Matplotlib: Select Backend...** sets it for you.",
+					"examples": [
+						"inline",
+						"qtagg",
+						"tkagg",
+						"macosx"
+					]
+				}
+			}
+		}
+	},
+	"scripts": {
+		"compile": "tsc -p .",
+		"watch": "tsc -watch -p .",
+		"vscode:prepublish": "npm run compile",
+		"package": "vsce package",
+		"publish:ovsx": "ovsx publish"
+	},
+	"dependencies": {
+		"@posit-dev/positron": "^0.2.15"
+	},
+	"devDependencies": {
+		"@types/node": "^20.0.0",
+		"@types/vscode": "1.90.0",
+		"@vscode/vsce": "^3.0.0",
+		"ovsx": "^0.10.0",
+		"typescript": "^5.5.0"
+	}
+}

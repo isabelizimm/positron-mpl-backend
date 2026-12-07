@@ -1,0 +1,9 @@
+.vscode/**
+src/**
+tsconfig.json
+**/*.map
+.gitignore
+node_modules/@vscode/**
+node_modules/ovsx/**
+node_modules/@types/**
+node_modules/**/*.d.ts

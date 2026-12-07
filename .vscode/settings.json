@@ -1,0 +1,4 @@
+{
+	// Attaching with network tracking on crashes Positron's extension host (Network.enable assertion).
+	"debug.javascript.enableNetworkView": false
+}
