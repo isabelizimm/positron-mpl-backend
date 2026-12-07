@@ -19,6 +19,10 @@ if '--deny' in sys.argv:
     sys.meta_path.insert(0, ImportDenier())
 if '--import-matplotlib' in sys.argv:
     import matplotlib
+if '--ipython-osx' in sys.argv:
+    # An IPython session whose first %matplotlib picked the macOS toolkit.
+    from IPython.core.interactiveshell import InteractiveShell
+    InteractiveShell.instance().pylab_gui_select = 'osx'
 print(json.dumps(eval(sys.stdin.read())))
 `;
 
@@ -49,4 +53,14 @@ test('survives IPython blocking a Qt binding', { skip }, () => {
 	const environment = evaluate(GET_ENVIRONMENT, '--deny') as { modules: string[] };
 	const inventory = evaluate(GET_INVENTORY, '--deny') as { modules: string[] };
 	assert.deepEqual(inventory.modules, environment.modules);
+});
+
+const hasIPython = hasMatplotlib && spawnSync(PYTHON, ['-I', '-c', 'import IPython, ipykernel']).status === 0;
+
+test('reports the toolkit IPython locked and whether the kernel can start the macOS loop', { skip: hasIPython ? false : `${PYTHON} has no IPython or ipykernel` }, () => {
+	const environment = evaluate(GET_ENVIRONMENT, '--ipython-osx') as { guiLock: string; macosxSupported: boolean };
+	const loopMapHasMacosx = evaluate(`'macosx' in __import__('ipykernel.eventloops').eventloops.loop_map`);
+	const ipythonBefore824 = evaluate(`__import__('IPython').version_info[:2] < (8, 24)`);
+	assert.deepEqual(environment.guiLock, 'osx');
+	assert.equal(environment.macosxSupported, loopMapHasMacosx || ipythonBefore824);
 });

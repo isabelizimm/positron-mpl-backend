@@ -11,7 +11,7 @@ const REGISTRY = [
 ];
 
 function inventory(overrides: Partial<BackendInventory>): BackendInventory {
-	return { backends: REGISTRY, modules: [], loaded: [], running: null, platform: 'darwin', ...overrides };
+	return { backends: REGISTRY, modules: [], loaded: [], running: null, guiLock: null, macosxSupported: true, platform: 'darwin', ...overrides };
 }
 
 test('names backends by toolkit and lists Qt first', () => {
@@ -68,4 +68,15 @@ test('Use Qt Backend counts the default Qt renderer as Qt', () => {
 	assert.equal(isOn({ name: 'qtagg', plotsPane: false }, 'qt'), true);
 	assert.equal(isOn({ name: 'qtcairo', plotsPane: false }, 'qt'), false);
 	assert.equal(isOn({ name: '', plotsPane: true }, 'inline'), true);
+});
+
+test('lists only the toolkit IPython locked the console to', () => {
+	const env = inventory({ modules: ['PyQt6', 'PyQt5', 'tkinter'], guiLock: 'qt' });
+	assert.deepEqual(compatibleBackends(env), ['qtagg']);
+	assert.deepEqual(compatibleBackends(inventory({ modules: ['PyQt6', 'tkinter'], guiLock: 'osx' })), ['macosx']);
+	assert.match(compatibility('tkagg', env).conflict ?? '', /already uses qt windows/);
+});
+
+test('hides macOS when the kernel can\'t start its event loop', () => {
+	assert.deepEqual(compatibleBackends(inventory({ modules: ['tkinter'], macosxSupported: false })), ['tkagg']);
 });

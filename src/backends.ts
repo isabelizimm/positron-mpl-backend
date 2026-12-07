@@ -15,6 +15,10 @@ export interface BackendInventory {
 	loaded: string[];
 	/** matplotlib's name for the GUI event loop already running, if any. */
 	running: string | null;
+	/** The GUI toolkit IPython locked this session to with its first %matplotlib, if any. */
+	guiLock: string | null;
+	/** Whether the kernel can start the macOS event loop when matplotlib asks for it. */
+	macosxSupported: boolean;
 	platform: string;
 }
 
@@ -44,7 +48,13 @@ const INSTALLED_GUI_MODULES = `[m for m in ${JSON.stringify(GUI_MODULES)} if m i
 const LOADED_GUI_MODULES = `[m for m in ${JSON.stringify(GUI_MODULES)} if m in __import__('sys').modules]`;
 // matplotlib refuses to switch to a backend whose GUI toolkit differs from the one already running.
 const RUNNING_FRAMEWORK = `__import__('sys').modules['matplotlib.cbook']._get_running_interactive_framework() if 'matplotlib.cbook' in __import__('sys').modules else None`;
-export const GET_ENVIRONMENT = `{'modules': ${INSTALLED_GUI_MODULES}, 'loaded': ${LOADED_GUI_MODULES}, 'running': ${RUNNING_FRAMEWORK}, 'platform': __import__('sys').platform}`;
+// IPython stores the first GUI toolkit a session selects and won't change to another one.
+const GUI_LOCK = `getattr(__import__('sys').modules['IPython'].get_ipython(), 'pylab_gui_select', None) if 'IPython' in __import__('sys').modules else None`;
+// With IPython 8.24+, matplotlib asks the kernel for the "macosx" event loop, which ipykernel
+// only knows as "osx", so switching to the macOS backend fails.
+const MACOSX_SUPPORTED = `'IPython' not in __import__('sys').modules or __import__('sys').modules['IPython'].version_info[:2] < (8, 24) or __import__('importlib.util').util.find_spec('ipykernel') is None or 'macosx' in __import__('ipykernel.eventloops').eventloops.loop_map`;
+const ENVIRONMENT_FIELDS = `'modules': ${INSTALLED_GUI_MODULES}, 'loaded': ${LOADED_GUI_MODULES}, 'running': ${RUNNING_FRAMEWORK}, 'guiLock': ${GUI_LOCK}, 'macosxSupported': ${MACOSX_SUPPORTED}, 'platform': __import__('sys').platform`;
+export const GET_ENVIRONMENT = `{${ENVIRONMENT_FIELDS}}`;
 
 // Lists matplotlib's interactive backends (the registry on matplotlib 3.9+, rcsetup before that)
 // and the state of the GUI toolkits. None when matplotlib isn't installed.
@@ -53,10 +63,7 @@ export const GET_INVENTORY = `(lambda sys, find: None if find('matplotlib') is N
 		mpl.backends.backend_registry.list_builtin(mpl.backends.BackendFilter.INTERACTIVE)
 		if hasattr(mpl.backends, 'backend_registry') else mpl.rcsetup.interactive_bk
 	)])(__import__('matplotlib.backends')),
-	'modules': ${INSTALLED_GUI_MODULES},
-	'loaded': ${LOADED_GUI_MODULES},
-	'running': ${RUNNING_FRAMEWORK},
-	'platform': sys.platform,
+	${ENVIRONMENT_FIELDS},
 })(__import__('sys'), __import__('importlib.util').util.find_spec)`;
 
 // Notebook-only backends don't render from a console.
@@ -165,6 +172,14 @@ export function compatibility(backend: string, inventory: BackendInventory): Com
 	const running = inventory.running;
 	if (framework && running && running !== 'headless' && running !== framework) {
 		return { missing, conflict: `${running} windows are already running` };
+	}
+	const { gui } = describeBackend(backend);
+	const lock = inventory.guiLock === 'macosx' ? 'osx' : inventory.guiLock;
+	if (lock && gui !== lock) {
+		return { missing, conflict: `this console already uses ${lock} windows, and IPython won't change toolkits` };
+	}
+	if (backend === 'macosx' && !inventory.macosxSupported) {
+		return { missing, conflict: `this kernel can't start the macOS event loop` };
 	}
 	// After one Qt binding is imported, IPython blocks importing the others.
 	const loadedQt = inventory.loaded.filter(m => QT_BINDINGS.includes(m));

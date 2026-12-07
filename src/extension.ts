@@ -310,7 +310,7 @@ class BackendSwitcher implements vscode.Disposable {
 	/** Whether `backend` can load in `session` right now, and why not. */
 	private async compatibilityFor(session: BaseLanguageRuntimeSession, backend: string): Promise<Compatibility> {
 		const environment = await this.evaluate<Omit<BackendInventory, 'backends'>>(session, GET_ENVIRONMENT)
-			.catch(() => ({ modules: [], loaded: [], running: null, platform: '' }));
+			.catch(() => ({ modules: [], loaded: [], running: null, guiLock: null, macosxSupported: true, platform: '' }));
 		return compatibility(backend, { backends: [], ...environment });
 	}
 
