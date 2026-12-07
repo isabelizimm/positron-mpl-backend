@@ -46,7 +46,8 @@ test('reads the backend once matplotlib is imported', { skip }, () => {
 test('lists interactive backends', { skip }, () => {
 	const inventory = evaluate(GET_INVENTORY) as { backends: string[]; running: unknown };
 	assert.ok(inventory.backends.includes('qtagg'), inventory.backends.join(', '));
-	assert.equal(inventory.running, null);
+	// No toolkit is running; on a machine without a display matplotlib says 'headless'.
+	assert.ok(inventory.running === null || inventory.running === 'headless', String(inventory.running));
 });
 
 test('survives IPython blocking a Qt binding', { skip }, () => {
