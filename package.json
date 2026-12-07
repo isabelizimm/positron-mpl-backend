@@ -3,7 +3,7 @@
 	"displayName": "Matplotlib Backend Toggle for Positron",
 	"description": "Choose the matplotlib backend for all Python consoles, from the Plots pane to Qt, Tk, and other GUI windows.",
 	"version": "0.1.0",
-	"publisher": "posit-dev",
+	"publisher": "isabelizimm",
 	"license": "MIT",
 	"repository": {
 		"type": "git",
@@ -107,10 +107,10 @@
 		"@posit-dev/positron": "^0.2.15"
 	},
 	"devDependencies": {
-		"@types/node": "^20.0.0",
+		"@types/node": "^22.20.7",
 		"@types/vscode": "1.90.0",
-		"@vscode/vsce": "^3.0.0",
-		"ovsx": "^0.10.0",
-		"typescript": "^5.5.0"
+		"@vscode/vsce": "^4.1.1",
+		"ovsx": "^1.4.0",
+		"typescript": "^7.0.2"
 	}
 }

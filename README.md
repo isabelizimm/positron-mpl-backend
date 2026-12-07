@@ -17,4 +17,4 @@ The toggle appears only for Python consoles in desktop Positron. It is hidden fo
 
 ## Releasing
 
-Publish a GitHub release with a tag like `v0.2.0`. The release workflow sets that version, runs the tests, publishes to Open VSX, and attaches the `.vsix` to the release. It needs an Open VSX access token in the `OVSX_PAT` repository secret, and the `posit-dev` namespace must exist on Open VSX (`npx ovsx create-namespace posit-dev -p <token>`).
+Publish a GitHub release with a tag like `v0.2.0`. The release workflow sets that version, runs the tests, publishes to Open VSX, and attaches the `.vsix` to the release. It needs an Open VSX access token in the `OVSX_PAT` repository secret, and the `isabelizimm` namespace must exist on Open VSX (`npx ovsx create-namespace isabelizimm -p <token>`).
